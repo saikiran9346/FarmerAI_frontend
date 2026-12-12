@@ -1085,6 +1085,8 @@ footer {
   border: 1px solid rgba(34, 197, 94, 0.15);
   border-radius: 10px;
   padding: 10px 12px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .profile-badge-label {
@@ -1098,10 +1100,11 @@ footer {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  margin-top: 3px;
+  line-height: 1.35;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .profile-empty-hint {

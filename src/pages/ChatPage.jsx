@@ -802,7 +802,7 @@ export default function ChatPage() {
             <div className="profile-badges-grid">
               {farmProfile.crops && <div className="profile-badge-item"><div className="profile-badge-label">🌾 Crops</div><div className="profile-badge-val">{farmProfile.crops}</div></div>}
               {farmProfile.landSize && <div className="profile-badge-item"><div className="profile-badge-label">📐 Land Area</div><div className="profile-badge-val">{farmProfile.landSize}</div></div>}
-              {farmProfile.district && <div className="profile-badge-item"><div className="profile-badge-label">📍 District</div><div className="profile-badge-val">{farmProfile.district}</div></div>}
+              {farmProfile.district && <div className="profile-badge-item" style={farmProfile.district.length > 16 ? { gridColumn: "span 2" } : undefined}><div className="profile-badge-label">📍 District</div><div className="profile-badge-val">{farmProfile.district}</div></div>}
               {farmProfile.loanAmount && <div className="profile-badge-item"><div className="profile-badge-label">💰 Loan</div><div className="profile-badge-val">{farmProfile.loanAmount}</div></div>}
               {farmProfile.loanEmi && <div className="profile-badge-item" style={{ gridColumn: "span 2" }}><div className="profile-badge-label">💳 Monthly EMI</div><div className="profile-badge-val" style={{ color: "var(--green-light)" }}>{farmProfile.loanEmi}</div></div>}
             </div>
@@ -820,7 +820,9 @@ export default function ChatPage() {
         {summaryText && (
           <div className="intel-card">
             <div className="intel-card-title"><span>📝 Session Summary</span></div>
-            <p style={{ fontSize: "12px", color: "var(--text-muted)", lineHeight: "1.6" }}>{summaryText}</p>
+            <div className="msg-bubble" style={{ background: "none", border: "none", padding: 0, fontSize: "12px", color: "var(--text-muted)", lineHeight: "1.6" }}>
+              <ReactMarkdown>{summaryText}</ReactMarkdown>
+            </div>
           </div>
         )}
       </aside>
@@ -850,7 +852,9 @@ export default function ChatPage() {
                     <div>
                       <h4 style={{ fontSize: "14px", color: "var(--green-light)", marginBottom: "10px", textTransform: "uppercase", letterSpacing: "0.5px" }}>AI Generated Memory Summary</h4>
                       {summaryText ? (
-                        <p style={{ background: "rgba(255,255,200,0.03)", padding: "16px", borderRadius: "12px", border: "1px solid var(--border)", lineHeight: "1.7", fontSize: "14px" }}>{summaryText}</p>
+                        <div className="msg-bubble" style={{ background: "rgba(255,255,200,0.03)", padding: "16px", borderRadius: "12px", border: "1px solid var(--border)", lineHeight: "1.7", fontSize: "14px" }}>
+                          <ReactMarkdown>{summaryText}</ReactMarkdown>
+                        </div>
                       ) : <p style={{ color: "var(--text-muted)", fontSize: "14px" }}>{messages.length === 0 ? "Start chatting to generate an AI summary!" : "Summary is generating... Chat a bit more!"}</p>}
                     </div>
                   )}

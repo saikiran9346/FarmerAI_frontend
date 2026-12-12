@@ -189,13 +189,25 @@ export const markAlertRead = async (userId, alertId) => {
 // Real-time Free Weather & Geocoding Service (Open-Meteo)
 export const fetchCityWeather = async (cityName) => {
   try {
-    const geoRes = await axios.get(
-      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=1&language=en&format=json`
-    );
-    if (!geoRes.data?.results || geoRes.data.results.length === 0) {
+    const raw = (cityName || "").trim();
+    if (!raw) return null;
+    const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
+    const candidates = [...new Set([raw, ...parts])];
+
+    let geoMatch = null;
+    for (const candidate of candidates) {
+      const geoRes = await axios.get(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(candidate)}&count=1&language=en&format=json`
+      );
+      if (geoRes.data?.results?.length > 0) {
+        geoMatch = geoRes.data.results[0];
+        break;
+      }
+    }
+    if (!geoMatch) {
       return null;
     }
-    const { latitude, longitude, name, admin1, country } = geoRes.data.results[0];
+    const { latitude, longitude, name, admin1, country } = geoMatch;
 
     const weatherRes = await axios.get(
       `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&timezone=auto`
