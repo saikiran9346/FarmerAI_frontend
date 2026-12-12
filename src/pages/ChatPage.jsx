@@ -1,14 +1,18 @@
-﻿import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import {
   sendChatMessage,
+  sendChatMessageStream,
   getUserConversations,
   getConversationHistory,
   deleteConversation,
   getConversationSummary,
   getConversationArtefacts,
   getPersonalizedNotification,
+  getFarmerProfile,
+  getUserAlerts,
+  refreshUserAlerts,
   fetchCityWeather,
 } from "../services/api";
 import ReactMarkdown from "react-markdown";
@@ -48,9 +52,16 @@ const SUPPORTED_LANGUAGES = [
   { code: "or-IN", label: "Odia (ଓଡ଼ିଆ)", native: "ଓଡ଼ିଆ" },
 ];
 
-function detectLang(text) {
+function detectLang(text, preferredLang = "en-IN") {
   if (/[\u0C00-\u0C7F]/.test(text)) return "te-IN";
-  if (/[\u0900-\u097F]/.test(text)) return "hi-IN";
+  if (/[\u0900-\u097F]/.test(text)) return preferredLang === "mr-IN" ? "mr-IN" : "hi-IN";
+  if (/[\u0B80-\u0BFF]/.test(text)) return "ta-IN";
+  if (/[\u0C80-\u0CFF]/.test(text)) return "kn-IN";
+  if (/[\u0D00-\u0D7F]/.test(text)) return "ml-IN";
+  if (/[\u0980-\u09FF]/.test(text)) return "bn-IN";
+  if (/[\u0A80-\u0AFF]/.test(text)) return "gu-IN";
+  if (/[\u0A00-\u0A7F]/.test(text)) return "pa-IN";
+  if (/[\u0B00-\u0B7F]/.test(text)) return "or-IN";
   return "en-IN";
 }
 
@@ -62,6 +73,7 @@ export default function ChatPage() {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [botTyping, setBotTyping] = useState(false);
+  const [streamStatus, setStreamStatus] = useState(null);
   const [lastAgent, setLastAgent] = useState(null);
   const [convTitles, setConvTitles] = useState({});
 
@@ -87,6 +99,11 @@ export default function ChatPage() {
   const [modalTab, setModalTab] = useState("summary");
   const [modalLoading, setModalLoading] = useState(false);
 
+  // Image upload state for crop disease diagnosis
+  const [selectedImage, setSelectedImage] = useState(null);
+  const [selectedImageName, setSelectedImageName] = useState("");
+  const fileInputRef = useRef(null);
+
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
 
@@ -100,7 +117,35 @@ export default function ChatPage() {
     if (local.length > 0) setConversations(local);
     syncConversations(local);
     loadWeatherForCity(detectedLocation);
+    loadPersistentProfileAndAlerts();
   }, []);
+
+  const loadPersistentProfileAndAlerts = async () => {
+    try {
+      const profRes = await getFarmerProfile(userId);
+      const p = profRes?.profile;
+      if (p) {
+        setFarmProfile({
+          crops: p.crops || null,
+          landSize: p.land_size || null,
+          district: p.district || null,
+          loanAmount: p.loan_amount || null,
+          loanEmi: p.loan_emi || null,
+        });
+        if (Array.isArray(p.artefacts) && p.artefacts.length > 0) {
+          setRawArtefacts(p.artefacts);
+        }
+        if (p.district) {
+          setDetectedLocation(p.district);
+          loadWeatherForCity(p.district);
+        }
+      }
+      const alertsRes = await getUserAlerts(userId);
+      if (alertsRes?.alerts?.length > 0) {
+        setLiveAdvisory(alertsRes.alerts[0].alert_message);
+      }
+    } catch (e) {}
+  };
 
   useEffect(() => {
     conversations.forEach((cid) => {
@@ -209,7 +254,7 @@ export default function ChatPage() {
       setSpeakingIdx(null);
       return;
     }
-    const lang = detectLang(text);
+    const lang = detectLang(text, selectedVoiceLang);
     const cleanText = text.replace(/[#*`_~]/g, "");
     const utter = new SpeechSynthesisUtterance(cleanText);
     utter.lang = lang;
@@ -250,13 +295,31 @@ export default function ChatPage() {
           loanAmount: loan || farmProfile.loanAmount,
           loanEmi: emi || farmProfile.loanEmi,
         });
+        const targetCity = loc || detectedLocation;
+        let freshWeather = weatherData;
         if (loc && loc !== detectedLocation) {
           setDetectedLocation(loc);
-          loadWeatherForCity(loc);
+          freshWeather = await fetchCityWeather(loc);
+          if (freshWeather) setWeatherData(freshWeather);
         }
-        const sampleNews = `Weather forecast for ${loc || detectedLocation}: Moderate rain and humidity expected. Ensure proper soil drainage and inspect crops for pest attacks.`;
-        const notifRes = await getPersonalizedNotification(userId, activeConvId || "default", arts, sampleNews);
-        if (notifRes.success) setLiveAdvisory(notifRes.notification_message);
+
+        // Prefer backend live-Open-Meteo alert worker; fall back to real current weather string
+        let advisorySet = false;
+        try {
+          const refreshRes = await refreshUserAlerts(userId);
+          if (refreshRes?.alerts?.length > 0) {
+            setLiveAdvisory(refreshRes.alerts[0].alert_message);
+            advisorySet = true;
+          }
+        } catch (err) {}
+
+        if (!advisorySet) {
+          const liveEvent = freshWeather
+            ? `Live weather in ${freshWeather.cityName || targetCity}: ${freshWeather.condition}, ${freshWeather.temperature}°C, humidity ${freshWeather.humidity}%, wind ${freshWeather.windSpeed} km/h.`
+            : `Monitoring weather conditions for ${targetCity}.`;
+          const notifRes = await getPersonalizedNotification(userId, activeConvId || "default", arts, liveEvent);
+          if (notifRes.success) setLiveAdvisory(notifRes.notification_message);
+        }
       }
       const sumRes = await getConversationSummary(msgsList);
       if (sumRes.success) setSummaryText(sumRes.summary);
@@ -289,7 +352,10 @@ export default function ChatPage() {
   };
 
   const saveConvsList = (list) => localStorage.setItem(convsKey, JSON.stringify(list));
-  const saveMsgs = (cid, msgs) => localStorage.setItem(msgsKey(cid), JSON.stringify(msgs));
+  const saveMsgs = (cid, msgs) => {
+    const slim = msgs.map(({ imageUrl: _imageUrl, ...rest }) => rest);
+    localStorage.setItem(msgsKey(cid), JSON.stringify(slim));
+  };
 
   const startNewConversation = () => {
     setActiveConvId(genConvId());
@@ -350,6 +416,22 @@ export default function ChatPage() {
     }
   };
 
+  const handleImageSelect = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      alert("Please choose a crop image smaller than 5 MB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setSelectedImage(reader.result);
+      setSelectedImageName(file.name);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
   const handleSend = async (text) => {
     // Automatically stop microphone when user sends message
     if (isListeningRef.current || listening) {
@@ -360,7 +442,9 @@ export default function ChatPage() {
       setListening(false);
     }
 
-    const query = (text || input).trim();
+    const rawText = (text || input).trim();
+    const imageToSend = text ? null : selectedImage;
+    const query = rawText || (imageToSend ? "Please diagnose this crop/leaf image and suggest treatment." : "");
     if (!query || botTyping) return;
     const convId = activeConvId || genConvId();
     if (!activeConvId) {
@@ -375,23 +459,65 @@ export default function ChatPage() {
       saveConvsList(updatedConvs);
     }
     setInput("");
+    setSelectedImage(null);
+    setSelectedImageName("");
     if (textareaRef.current) textareaRef.current.style.height = "auto";
-    const userMsg = { role: "user", content: query, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
+    const userMsg = {
+      role: "user",
+      content: query,
+      imageUrl: imageToSend || null,
+      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    };
     const newMsgs = [...messages, userMsg];
     setMessages(newMsgs);
     setBotTyping(true);
+    setStreamStatus(imageToSend ? "Analyzing uploaded crop image..." : "Connecting to assistant...");
     try {
-      const data = await sendChatMessage(query, userId, convId);
+      let streamedText = "";
+      let data = null;
+
+      try {
+        data = await sendChatMessageStream(
+          query,
+          userId,
+          convId,
+          {
+            onStatus: (st) => {
+              if (st?.message) setStreamStatus(st.message);
+              if (st?.agent) setLastAgent(st.agent);
+            },
+            onToken: (piece) => {
+              streamedText += piece;
+              setStreamStatus(null);
+              setMessages([
+                ...newMsgs,
+                {
+                  role: "bot",
+                  content: streamedText,
+                  time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                  agent: null,
+                },
+              ]);
+            },
+          },
+          imageToSend
+        );
+      } catch (streamErr) {
+        console.warn("SSE stream unavailable, falling back to /chat:", streamErr);
+        data = await sendChatMessage(query, userId, convId, imageToSend);
+      }
+
+      const finalText = data?.response || streamedText || "I could not process your request. Please try again.";
       const botMsg = {
         role: "bot",
-        content: data.response || "I could not process your request. Please try again.",
+        content: finalText,
         time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        agent: data.agent_used,
+        agent: data?.agent_used || null,
       };
       const finalMsgs = [...newMsgs, botMsg];
       setMessages(finalMsgs);
       saveMsgs(convId, finalMsgs);
-      if (data.agent_used) setLastAgent(data.agent_used);
+      if (data?.agent_used) setLastAgent(data.agent_used);
       analyzeFarmContext(finalMsgs);
     } catch (e) {
       const errMsg = {
@@ -403,6 +529,7 @@ export default function ChatPage() {
       setMessages(finalMsgs);
       saveMsgs(convId, finalMsgs);
     } finally {
+      setStreamStatus(null);
       setBotTyping(false);
     }
   };
@@ -508,6 +635,13 @@ export default function ChatPage() {
                 <div className="msg-avatar">{msg.role === "user" ? userInitial : "🌱"}</div>
                 <div className="msg-content">
                   <div className="msg-bubble">
+                    {msg.imageUrl && (
+                      <img
+                        src={msg.imageUrl}
+                        alt="Uploaded crop"
+                        style={{ maxWidth: "240px", borderRadius: "10px", marginBottom: "8px", display: "block" }}
+                      />
+                    )}
                     {msg.role === "bot" ? <ReactMarkdown>{msg.content}</ReactMarkdown> : msg.content}
                   </div>
                   <div className="msg-meta">
@@ -534,6 +668,7 @@ export default function ChatPage() {
               <div className="typing-indicator">
                 <div className="msg-avatar" style={{ background: "rgba(34,197,94,0.1)", border: "1px solid rgba(34,197,94,0.3)", borderRadius: "50%", width: 36, height: 36, display: "flex", alignItems: "center", justifyContent: "center" }}>🌱</div>
                 <div className="typing-dots"><span /><span /><span /></div>
+                {streamStatus && <span style={{ fontSize: "12px", color: "var(--text-muted)", marginLeft: "8px" }}>{streamStatus}</span>}
               </div>
             )}
             <div ref={messagesEndRef} />
@@ -579,7 +714,38 @@ export default function ChatPage() {
             )}
           </div>
 
+          {selectedImage && (
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "8px", padding: "6px 10px", background: "rgba(34, 197, 94, 0.08)", border: "1px solid rgba(34, 197, 94, 0.3)", borderRadius: "10px", width: "fit-content" }}>
+              <img src={selectedImage} alt="Preview" style={{ width: 34, height: 34, objectFit: "cover", borderRadius: "6px" }} />
+              <span style={{ fontSize: "12px", color: "var(--green-light)" }}>📷 {selectedImageName || "Crop photo"}</span>
+              <button
+                type="button"
+                onClick={() => { setSelectedImage(null); setSelectedImageName(""); }}
+                style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: "14px" }}
+                title="Remove image"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
           <div className="chat-input-wrapper">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleImageSelect}
+              style={{ display: "none" }}
+            />
+            <button
+              type="button"
+              className="mic-btn"
+              onClick={() => fileInputRef.current?.click()}
+              title="Upload crop/leaf photo for disease diagnosis"
+              disabled={botTyping}
+            >
+              📷
+            </button>
             {voiceSupported && (
               <button
                 className={`mic-btn ${listening ? "listening" : ""}`}
@@ -592,18 +758,18 @@ export default function ChatPage() {
             <textarea
               ref={textareaRef}
               className="chat-input"
-              placeholder={voiceSupported ? "Type or click 🎙️ to speak..." : "Ask about crops, loans, weather, schemes..."}
+              placeholder={voiceSupported ? "Type, speak 🎙️, or upload crop photo 📷..." : "Ask about crops, loans, weather, or upload 📷..."}
               value={input}
               onChange={handleTextareaInput}
               onKeyDown={handleKeyDown}
               rows={1}
               disabled={botTyping}
             />
-            <button className="send-btn" onClick={() => handleSend()} disabled={!input.trim() || botTyping}>
+            <button className="send-btn" onClick={() => handleSend()} disabled={(!input.trim() && !selectedImage) || botTyping}>
               <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" /></svg>
             </button>
           </div>
-          <p className="input-hint">Enter to send · Shift+Enter for new line · 🎙️ Mic for real-time speech input · 🔊 Speak to listen</p>
+          <p className="input-hint">Enter to send · Shift+Enter for new line · 📷 Upload leaf photo · 🎙️ Mic for speech · 🔊 Speak to listen</p>
         </div>
       </main>
 

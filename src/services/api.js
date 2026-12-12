@@ -1,4 +1,5 @@
-﻿import axios from "axios";
+import axios from "axios";
+import { auth } from "../firebase";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "https://farmerai-backend-gwtt.onrender.com";
 
@@ -8,13 +9,104 @@ const api = axios.create({
   timeout: 60000,
 });
 
-export const sendChatMessage = async (query, userId, conversationId) => {
+api.interceptors.request.use(async (config) => {
+  const currentUser = auth.currentUser;
+  if (currentUser) {
+    try {
+      const token = await currentUser.getIdToken();
+      config.headers.Authorization = `Bearer ${token}`;
+    } catch (err) {
+      console.warn("Could not attach Firebase ID token:", err);
+    }
+  }
+  return config;
+});
+
+export const sendChatMessage = async (query, userId, conversationId, imageData = null) => {
   const response = await api.post("/chat", {
     query,
     user_id: userId,
     conversation_id: conversationId,
+    image_data: imageData,
   });
   return response.data;
+};
+
+export const sendChatMessageStream = async (
+  query,
+  userId,
+  conversationId,
+  { onStatus, onToken, onDone, onError } = {},
+  imageData = null
+) => {
+  const headers = { "Content-Type": "application/json" };
+  const currentUser = auth.currentUser;
+  if (currentUser) {
+    try {
+      const token = await currentUser.getIdToken();
+      headers.Authorization = `Bearer ${token}`;
+    } catch (err) {
+      console.warn("Could not attach Firebase ID token for stream:", err);
+    }
+  }
+
+  const res = await fetch(`${API_BASE_URL}/chat/stream`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      query,
+      user_id: userId,
+      conversation_id: conversationId,
+      image_data: imageData,
+    }),
+  });
+
+  if (!res.ok || !res.body) {
+    throw new Error(`Stream request failed with status ${res.status}`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let currentEvent = "message";
+  let finalData = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+
+    for (const rawLine of lines) {
+      const line = rawLine.trimEnd();
+      if (!line) {
+        currentEvent = "message";
+        continue;
+      }
+      if (line.startsWith("event:")) {
+        currentEvent = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        const rawJson = line.slice(5).trim();
+        try {
+          const parsed = JSON.parse(rawJson);
+          if (currentEvent === "status" && onStatus) onStatus(parsed);
+          else if (currentEvent === "token" && onToken) onToken(parsed.text || "");
+          else if (currentEvent === "done") {
+            finalData = parsed;
+            if (onDone) onDone(parsed);
+          } else if (currentEvent === "error" && onError) {
+            onError(new Error(parsed.error || "Stream error"));
+          }
+        } catch (parseErr) {
+          console.warn("SSE parse notice:", parseErr);
+        }
+      }
+    }
+  }
+
+  return finalData;
 };
 
 export const getUserConversations = async (userId) => {
@@ -62,6 +154,26 @@ export const getPersonalizedNotification = async (userId, conversationId, artefa
     artefacts,
     event_article: eventArticle,
   });
+  return response.data;
+};
+
+export const getFarmerProfile = async (userId) => {
+  const response = await api.get(`/profile/${userId}`);
+  return response.data;
+};
+
+export const getUserAlerts = async (userId) => {
+  const response = await api.get(`/alerts/${userId}`);
+  return response.data;
+};
+
+export const refreshUserAlerts = async (userId) => {
+  const response = await api.post(`/alerts/${userId}/refresh`);
+  return response.data;
+};
+
+export const markAlertRead = async (userId, alertId) => {
+  const response = await api.post(`/alerts/${userId}/${alertId}/read`);
   return response.data;
 };
 
