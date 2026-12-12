@@ -171,6 +171,14 @@ export const getFarmerProfile = async (userId) => {
   return response.data;
 };
 
+export const updateEmailAlerts = async (userId, email, enabled) => {
+  const response = await api.post(`/profile/${userId}/email-alerts`, {
+    email,
+    enabled,
+  });
+  return response.data;
+};
+
 export const getUserAlerts = async (userId) => {
   const response = await api.get(`/alerts/${userId}`);
   return response.data;
