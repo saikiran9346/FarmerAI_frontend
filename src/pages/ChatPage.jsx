@@ -11,7 +11,6 @@ import {
   getConversationArtefacts,
   getPersonalizedNotification,
   getFarmerProfile,
-  updateEmailAlerts,
   getUserAlerts,
   refreshUserAlerts,
   fetchCityWeather,
@@ -95,13 +94,6 @@ export default function ChatPage() {
   const [rawArtefacts, setRawArtefacts] = useState([]);
   const [intelLoading, setIntelLoading] = useState(false);
 
-  // Email alert states
-  const [emailAlertsEnabled, setEmailAlertsEnabled] = useState(true);
-  const [alertEmail, setAlertEmail] = useState(user?.email || "");
-  const [emailConfigured, setEmailConfigured] = useState(true);
-  const [emailStatusNote, setEmailStatusNote] = useState(null);
-  const [sendingAlert, setSendingAlert] = useState(false);
-
   // Insights Modal
   const [showInsightsModal, setShowInsightsModal] = useState(false);
   const [modalTab, setModalTab] = useState("summary");
@@ -131,9 +123,6 @@ export default function ChatPage() {
   const loadPersistentProfileAndAlerts = async () => {
     try {
       const profRes = await getFarmerProfile(userId);
-      if (typeof profRes?.email_configured === "boolean") {
-        setEmailConfigured(profRes.email_configured);
-      }
       const p = profRes?.profile;
       if (p) {
         setFarmProfile({
@@ -143,10 +132,6 @@ export default function ChatPage() {
           loanAmount: p.loan_amount || null,
           loanEmi: p.loan_emi || null,
         });
-        if (typeof p.email_alerts_enabled === "boolean") {
-          setEmailAlertsEnabled(p.email_alerts_enabled);
-        }
-        if (p.email) setAlertEmail(p.email);
         if (Array.isArray(p.artefacts) && p.artefacts.length > 0) {
           setRawArtefacts(p.artefacts);
         }
@@ -160,50 +145,6 @@ export default function ChatPage() {
         setLiveAdvisory(alertsRes.alerts[0].alert_message);
       }
     } catch (e) {}
-  };
-
-  const handleToggleEmailAlerts = async () => {
-    const nextVal = !emailAlertsEnabled;
-    setEmailAlertsEnabled(nextVal);
-    try {
-      const res = await updateEmailAlerts(userId, alertEmail || user?.email || null, nextVal);
-      if (typeof res?.email_configured === "boolean") setEmailConfigured(res.email_configured);
-      setEmailStatusNote(
-        nextVal
-          ? `Email alerts enabled for ${res?.profile?.email || alertEmail || user?.email || "your account"}.`
-          : "Email alerts paused."
-      );
-    } catch (e) {
-      setEmailAlertsEnabled(!nextVal);
-    }
-  };
-
-  const handleSendWeatherEmail = async () => {
-    if (sendingAlert) return;
-    setSendingAlert(true);
-    setEmailStatusNote("Checking live weather & generating alert...");
-    try {
-      const refreshRes = await refreshUserAlerts(userId);
-      if (typeof refreshRes?.email_configured === "boolean") {
-        setEmailConfigured(refreshRes.email_configured);
-      }
-      if (refreshRes?.alerts?.length > 0) {
-        setLiveAdvisory(refreshRes.alerts[0].alert_message);
-        if (refreshRes.email_sent) {
-          setEmailStatusNote(`✅ Sent to ${alertEmail || user?.email || "your email"}!`);
-        } else if (refreshRes.alerts[0].email_reason) {
-          setEmailStatusNote(`ℹ️ Saved in-app (${refreshRes.alerts[0].email_reason})`);
-        } else {
-          setEmailStatusNote("ℹ️ Advisory refreshed in-app.");
-        }
-      } else {
-        setEmailStatusNote("Mention your district in chat first to target local weather.");
-      }
-    } catch (e) {
-      setEmailStatusNote("Could not refresh alert right now.");
-    } finally {
-      setSendingAlert(false);
-    }
   };
 
   useEffect(() => {
@@ -868,73 +809,13 @@ export default function ChatPage() {
           ) : <div className="profile-empty-hint">Mention your crops, land size, district or loan in chat to auto-generate your farm profile!</div>}
         </div>
         <div className="intel-card">
-          <div className="intel-card-title">
-            <span>⚡ Real-Time Advisory</span>
-            {(alertEmail || user?.email) && (
-              <button
-                type="button"
-                onClick={handleToggleEmailAlerts}
-                style={{
-                  background: emailAlertsEnabled ? "rgba(34, 197, 94, 0.14)" : "rgba(255,255,255,0.06)",
-                  border: `1px solid ${emailAlertsEnabled ? "rgba(34, 197, 94, 0.4)" : "var(--border)"}`,
-                  color: emailAlertsEnabled ? "var(--green-light)" : "var(--text-muted)",
-                  borderRadius: "999px",
-                  padding: "2px 8px",
-                  fontSize: "10px",
-                  fontWeight: "600",
-                  cursor: "pointer",
-                  textTransform: "none",
-                }}
-                title={`Click to ${emailAlertsEnabled ? "pause" : "enable"} weather emails to ${alertEmail || user?.email}`}
-              >
-                {emailAlertsEnabled ? "📧 Email ON" : "🔕 Email OFF"}
-              </button>
-            )}
-          </div>
+          <div className="intel-card-title"><span>⚡ Real-Time Advisory</span></div>
           {liveAdvisory ? (
             <div className="live-advisory-box">
               <div className="advisory-tag">🔔 Tailored Precaution</div>
               <div className="advisory-text">{liveAdvisory}</div>
             </div>
           ) : <div className="profile-empty-hint">Advisories update automatically based on your farm conditions and local weather.</div>}
-          {(alertEmail || user?.email) && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginTop: "2px" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", fontSize: "11px", color: "var(--text-muted)" }}>
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  To: {alertEmail || user?.email}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleSendWeatherEmail}
-                  disabled={sendingAlert || !emailAlertsEnabled}
-                  style={{
-                    background: "rgba(34, 197, 94, 0.12)",
-                    border: "1px solid rgba(34, 197, 94, 0.35)",
-                    color: "var(--green-light)",
-                    borderRadius: "8px",
-                    padding: "4px 8px",
-                    fontSize: "11px",
-                    fontWeight: "600",
-                    cursor: sendingAlert || !emailAlertsEnabled ? "not-allowed" : "pointer",
-                    whiteSpace: "nowrap",
-                    opacity: sendingAlert || !emailAlertsEnabled ? 0.6 : 1,
-                  }}
-                >
-                  {sendingAlert ? "Sending..." : "📧 Send Alert"}
-                </button>
-              </div>
-              {emailStatusNote && (
-                <div style={{ fontSize: "11px", color: "var(--text-muted)", lineHeight: "1.4" }}>
-                  {emailStatusNote}
-                </div>
-              )}
-              {!emailConfigured && (
-                <div style={{ fontSize: "10px", color: "#facc15", lineHeight: "1.35" }}>
-                  Backend email keys not set yet (set RESEND_API_KEY or SMTP credentials on Render).
-                </div>
-              )}
-            </div>
-          )}
         </div>
         {summaryText && (
           <div className="intel-card">
