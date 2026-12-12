@@ -50,16 +50,25 @@ export const sendChatMessageStream = async (
     }
   }
 
-  const res = await fetch(`${API_BASE_URL}/chat/stream`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      query,
-      user_id: userId,
-      conversation_id: conversationId,
-      image_data: imageData,
-    }),
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 60000);
+
+  let res;
+  try {
+    res = await fetch(`${API_BASE_URL}/chat/stream`, {
+      method: "POST",
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({
+        query,
+        user_id: userId,
+        conversation_id: conversationId,
+        image_data: imageData,
+      }),
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
 
   if (!res.ok || !res.body) {
     throw new Error(`Stream request failed with status ${res.status}`);
